@@ -34,9 +34,9 @@ class AIEngine:
         self.min_request_interval = fetching_config.get('llm_min_interval_seconds', 0)
         self._request_lock = threading.Lock()
         self._last_request_at = 0.0
-        # 提示词目录路径
+        # The prompts directory path
         self.prompts_dir = os.path.join(os.path.dirname(__file__), 'prompts')
-        # 预加载通用提示词
+        # Preload the generic prompts
         self._prompt_cache = {}
 
     def _create_chat_completion(self, **kwargs):
@@ -54,13 +54,13 @@ class AIEngine:
 
     def _get_prompt_for_category(self, category: str) -> str:
         """
-        根据文章类别读取对应的提示词文件。
+        Reads the prompt file for the article's category.
         
         Args:
-            category: 文章类别名称
+            category: the article category name
             
         Returns:
-            提示词内容字符串
+            The prompt text as a string
         """
         # Public taxonomy is broader than the small set of editorial prompt
         # templates. Route every supported category to an intentional template
@@ -78,7 +78,7 @@ class AIEngine:
         }
         category = prompt_aliases.get((category or 'news').lower(), (category or 'news').lower())
             
-        # 获取对应的提示词文件名
+        # Fetch the matching prompt file name
         prompt_file = category.lower() + '.txt'
         prompt_path = os.path.join(self.prompts_dir, prompt_file)
         
@@ -98,7 +98,7 @@ class AIEngine:
                 return ""
 
     def _load_prompt(self, filename: str) -> str:
-        """加载指定的提示词文件"""
+        """Loads the named prompt file."""
         if filename in self._prompt_cache:
             return self._prompt_cache[filename]
         
@@ -117,16 +117,16 @@ class AIEngine:
         Summarizes the article content with bilingual (English + Chinese) summaries and titles.
         
         Args:
-            text: 文章内容
-            title: 原标题（可选）
-            category: 文章类别（可选），用于选择对应的提示词
-            timeout: 超时时间
+            text: the article body
+            title: the original title (optional)
+            category: the article category (optional), used to pick the matching prompt
+            timeout: the timeout
             
         Returns a tuple: (summary_en, summary_zh, long_summary_en, long_summary_zh, importance_score, tags, title_en, title_zh)
         """
         title_section = f'Original Title: "{title}"\n\n' if title else ''
         
-        # 根据类别获取对应的提示词，作为 system 消息
+        # Pick the prompt for the category, as the system message
         system_prompt = self._get_prompt_for_category(category) + """
 
 # Polyemergence Method scoring (required)
@@ -153,16 +153,16 @@ Include all five component fields plus importance_score in the JSON output.
 - Every title_zh, summary_zh and long_summary_zh field must use Chinese prose. Keep technical names, code and numbers as appropriate, but never copy English paragraphs into Chinese fields or Chinese paragraphs into English fields.
 """ + taxonomy_prompt()
         
-        # 文章内容作为 user 消息，末尾追加格式提醒以利用结尾高注意力
+        # The article body goes as the user message, with a format reminder appended at the end to exploit the attention at the tail
         user_content = f"""{title_section}Text:
 {text[:self.max_input_chars]}
 
 ---
 Reminder: You MUST output valid JSON in the exact format specified in your instructions. 严格遵守所有约束条件。"""
 
-        # LLM 偶发漏填某一字段，导致前端空摘要。校验摘要完整性，缺失则重试一次：
-        # 双语短摘要必须都有；长摘要仅在原文够长（≥1000 字，与提示词阈值一致）时才要求，
-        # 原文过短允许省略长摘要。china_blocked 或 score=0 的文章下游本就会丢弃，无需重试。
+        # The LLM occasionally omits a field, leaving the front end an empty summary. Validate summary completeness and retry once when missing:
+        # both bilingual short summaries are required; the long summary is required only when the source is long enough (>=1000 chars, matching the prompt threshold),
+        # and a too-short source may omit it. china_blocked or score=0 articles are dropped downstream anyway, so no retry is needed.
         long_required = len(text or '') >= 1000
         last_data = None
         for attempt in range(2):

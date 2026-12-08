@@ -1,11 +1,11 @@
 """
-FetchStats - 按 RSS URL 分类统计抓取信息
+FetchStats - per-RSS-URL fetch statistics
 
-用于收集和汇总 RSS 抓取过程中的统计数据，包括：
-- 成功抓取数
-- 跳过数及原因
-- 失败数及原因  
-- LLM 输入/输出字数
+Collects and summarizes statistics over the RSS fetching process, including:
+- successful fetches
+- skips and their reasons
+- failures and their reasons
+- LLM input/output character counts
 """
 
 import logging
@@ -16,7 +16,7 @@ from typing import Dict
 
 @dataclass
 class SourceStats:
-    """单个 RSS 源的统计数据"""
+    """Statistics for one RSS source."""
     description: str = ""
     fetched_count: int = 0
     skipped_count: int = 0
@@ -28,14 +28,14 @@ class SourceStats:
 
 
 class FetchStats:
-    """按 RSS URL 分类统计抓取信息（线程安全）"""
+    """Per-RSS-URL fetch statistics (thread-safe)."""
     
     def __init__(self):
         self.sources: Dict[str, SourceStats] = {}
         self._lock = threading.Lock()
     
     def _get_or_create(self, rss_url: str, rss_description: str = "") -> SourceStats:
-        """获取或创建 RSS 源的统计对象（调用方需持有锁）"""
+        """Fetches or creates an RSS source's stats object (the caller must hold the lock)."""
         if rss_url not in self.sources:
             self.sources[rss_url] = SourceStats(description=rss_description)
         elif rss_description and not self.sources[rss_url].description:
@@ -44,7 +44,7 @@ class FetchStats:
     
     def record_success(self, rss_url: str, rss_description: str, 
                        llm_input_chars: int, llm_output_chars: int):
-        """记录成功抓取"""
+        """Records a successful fetch."""
         with self._lock:
             stats = self._get_or_create(rss_url, rss_description)
             stats.fetched_count += 1
@@ -52,32 +52,32 @@ class FetchStats:
             stats.llm_output_chars += llm_output_chars
     
     def record_skip(self, rss_url: str, rss_description: str, reason: str):
-        """记录跳过"""
+        """Records a skip."""
         with self._lock:
             stats = self._get_or_create(rss_url, rss_description)
             stats.skipped_count += 1
             stats.skip_reasons[reason] = stats.skip_reasons.get(reason, 0) + 1
     
     def record_failure(self, rss_url: str, rss_description: str, reason: str):
-        """记录失败"""
+        """Records a failure."""
         with self._lock:
             stats = self._get_or_create(rss_url, rss_description)
             stats.failed_count += 1
             stats.fail_reasons[reason] = stats.fail_reasons.get(reason, 0) + 1
     
     def _format_reasons(self, reasons: Dict[str, int]) -> str:
-        """格式化原因统计"""
+        """Formats the reason statistics."""
         if not reasons:
             return ""
         parts = [f"{k}: {v}" for k, v in sorted(reasons.items(), key=lambda x: -x[1])]
         return f" ({', '.join(parts)})"
     
     def _format_number(self, n: int) -> str:
-        """格式化数字，添加千位分隔符"""
+        """Formats a number with thousands separators."""
         return f"{n:,}"
     
     def get_summary(self) -> str:
-        """返回格式化的汇总报告"""
+        """Returns the formatted summary report."""
         if not self.sources:
             return "No fetch statistics recorded."
         
@@ -94,7 +94,7 @@ class FetchStats:
         total_llm_output = 0
         
         for rss_url, stats in self.sources.items():
-            # 使用 description 作为标题，如果没有则使用 URL
+            # Uses description as the title, falling back to the URL when there is none
             title = stats.description or rss_url
             lines.append("")
             lines.append(f"📊 {title}")
@@ -111,7 +111,7 @@ class FetchStats:
             if stats.llm_input_chars > 0 or stats.llm_output_chars > 0:
                 lines.append(f"   └─ LLM Chars: Input {self._format_number(stats.llm_input_chars)} | Output {self._format_number(stats.llm_output_chars)}")
             else:
-                # 确保最后一行使用 └─
+                # Makes sure the last line uses └─
                 if lines[-1].startswith("   ├─"):
                     lines[-1] = lines[-1].replace("├─", "└─", 1)
             
@@ -130,7 +130,7 @@ class FetchStats:
         return "\n".join(lines)
     
     def log_report(self):
-        """输出统计报告到日志"""
+        """Prints the statistics report to the log."""
         report = self.get_summary()
         for line in report.split("\n"):
             if line.strip():

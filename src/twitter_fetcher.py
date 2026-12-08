@@ -23,17 +23,17 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
                           max_posts: int = 10, user_db=None, max_age_cutoff=None,
                           human_scroll: bool = False) -> list:
     """
-    在 X.com 执行页面滚动发现帖子并返回带互动数据的列表。适用于搜索页或主页。
-    滚动停止条件基于通过 URL 去重 + 热度过滤后的有效帖子数。
+    Scrolls X.com to discover posts and returns a list with engagement data. Works for a search page or a home page.
+    The scroll stops based on the valid-post count after URL dedup + heat filtering.
     
     Args:
         page: Playwright page
-        target_url: 目标 URL
-        log_identifier: 日志标识符（如 'keyword: AI' 或 'kol: elonmusk'）
-        min_faves: 最小点赞数（用于有效帖子计数）
-        min_replies: 最小回复数（用于有效帖子计数）
-        max_posts: 有效帖子数上限（通过去重+热度过滤后）
-        user_db: UserDatabase 实例，用于 URL 去重判断
+        target_url: the target URL
+        log_identifier: the log identifier (e.g. 'keyword: AI' or 'kol: elonmusk')
+        min_faves: minimum likes (for the valid-post count)
+        min_replies: minimum replies (for the valid-post count)
+        max_posts: cap on valid posts (after dedup + heat filtering)
+        user_db: the UserDatabase instance, for URL dedup checks
     
     Returns:
         List of dicts: [{url, faves, replies}, ...]
@@ -41,7 +41,7 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
     
     logging.info(f"[Twitter] Target URL ({log_identifier}): {target_url}")
     
-    # 提取 KOL 用户名，用于通过 URL 对比过滤转推（比 socialContext DOM 检测更可靠）
+    # Extract the KOL user name, to filter retweets by comparing URLs (more reliable than socialContext DOM detection)
     import re as _re
     _kol_match = _re.search(r'x\.com/([^/]+)', target_url)
     kol_username = _kol_match.group(1).lower() if _kol_match else None
@@ -64,7 +64,7 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
     except Exception:
         pass
     
-    # 持续滚动加载并收集帖子 URL + 互动数据
+    # Keep scrolling to load and collect post URLs + engagement data
     collected_posts = {}  # url -> {faves, replies}
     max_scrolls = 20  # 安全上限
     no_new_count = 0  # 连续无新帖子计数
@@ -82,7 +82,7 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
                     
                     if (isRetweet) return; // 过滤纯转推
                     
-                    // 从 time 元素的父级 <a> 获取帖子永久链接（最可靠的方式）
+                    // Get the post's permalink from the parent <a> of the time element (the most reliable way)
                     let postUrl = '';
                     let postTime = '';
                     const timeEl = article.querySelector('time');
@@ -96,13 +96,13 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
                     }
                     if (!postUrl) return;
                     
-                    // 通用提取函数：优先从按钮可见文本提取数字（语言无关），fallback 到 aria-label
+                    // Generic extraction helper: prefer the number from the button's visible text (language-independent), falling back to aria-label
                     function extractCount(btn) {
                         if (!btn) return 0;
-                        // 方法1: 可见文本（如 "3", "1.2K", "12万"）
+                        // Method 1: visible text (e.g. "3", "1.2K", "12万")
                         const visText = (btn.innerText || '').trim();
                         if (visText) {
-                            // 处理 K/M 后缀 (1.2K -> 1200, 3M -> 3000000)
+                            // Handle the K/M suffixes (1.2K -> 1200, 3M -> 3000000)
                             const kmMatch = visText.match(/([\d.]+)\s*([KkMm万])/);
                             if (kmMatch) {
                                 const num = parseFloat(kmMatch[1]);
@@ -114,7 +114,7 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
                             const numMatch = visText.match(/(\d[\d,]*)/);
                             if (numMatch) return parseInt(numMatch[1].replace(/,/g, ''), 10) || 0;
                         }
-                        // 方法2: aria-label fallback
+                        // Method 2: aria-label fallback
                         const label = btn.getAttribute('aria-label') || '';
                         const match = label.match(/(\d[\d,]*)/);
                         if (match) return parseInt(match[1].replace(/,/g, ''), 10) || 0;
@@ -138,7 +138,7 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
             for post in posts:
                 url = post['url']
                 
-                # KOL 模式：通过 URL 中的用户名过滤转推（URL 如 x.com/other_user/status/xxx 说明是转推）
+                # KOL mode: filter retweets by the user name in the URL (a URL like x.com/other_user/status/xxx means a retweet)
                 if is_kol and kol_username:
                     _post_user_match = _re.search(r'x\.com/([^/]+)/status/', url)
                     if _post_user_match and _post_user_match.group(1).lower() != kol_username:
@@ -155,7 +155,7 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
                     }
                     logging.debug(f"[Twitter] Post: faves={post['faves']}, replies={post['replies']}, time={post.get('time')}, isPinned={post.get('isPinned')}, url={url}")
                 
-                # KOL 提前停止检测：如果该帖子早于 max_age_cutoff，且不是置顶帖（置顶帖通常是最老的但排在最前）
+                # KOL early-stop check: when the post is older than max_age_cutoff and is not pinned (a pinned post is usually the oldest yet ranks first)
                 if log_identifier.startswith('kol') and max_age_cutoff and not post.get('isPinned'):
                     pt = post.get('time')
                     if pt:
@@ -175,7 +175,7 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
             logging.warning(f"[Twitter] Error extracting posts on scroll {scroll_i}: {e}")
             break
         
-        # 停止条件1: 连续2次滚动无新帖子（页面到底了）
+        # Stop condition 1: two consecutive scrolls add no new post (the page has bottomed out)
         if new_count == 0:
             no_new_count += 1
             if no_new_count >= 2:
@@ -184,12 +184,12 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
         else:
             no_new_count = 0
             
-        # 停止条件4 (KOL特有): 如果当前批次发现 >= 2 个超出时限且非置顶的老帖子，停止滚动
+        # Stop condition 4 (KOL only): stop scrolling when this batch turns up >= 2 over-age, non-pinned posts
         if old_post_count >= 2:
             logging.info(f"[Twitter] Found {old_post_count} posts older than max age on KOL homepage, stopping early.")
             break
         
-        # 停止条件2: 通过 URL 去重 + 热度过滤后的有效帖子数 >= max_posts
+        # Stop condition 2: the valid-post count after URL dedup + heat filtering reaches max_posts
         qualified_count = sum(
             1 for url, data in collected_posts.items()
             if (data['faves'] >= min_faves and data['replies'] >= min_replies)
@@ -199,7 +199,7 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
             logging.info(f"[Twitter] Qualified posts ({qualified_count}) >= max_posts ({max_posts}), stopping (total collected={len(collected_posts)})")
             break
         
-        # 停止条件3: 当前滚动中所有新发现帖子的点赞和回复都低于最低要求
+        # Stop condition 3: every newly found post this scroll is below both the like and reply minimums
         if new_count > 0 and scroll_i > 0:
             all_below = all(
                 p['faves'] < min_faves and p['replies'] < min_replies
@@ -209,7 +209,7 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
                 logging.info(f"[Twitter] All new posts below threshold (faves<{min_faves} AND replies<{min_replies}), stopping")
                 break
         
-        # 滚动加载更多。promo 场景像人一样分段慢滚，其余场景直接跳到底（快、用于数据采集）
+        # Scroll to load more. The promo path scrolls in slow human-like segments; the rest jump to the bottom (fast, for data collection)
         try:
             if human_scroll:
                 _human_scroll_replies(page)
@@ -229,14 +229,14 @@ def _scrape_twitter_feed(page, target_url: str, log_identifier: str, min_faves: 
     return result
 
 def _human_scroll_replies(page):
-    """详情页加载更多回复时，像人一样分段小幅滚动约一屏 + 段间停顿，
-    而不是一次跳到底部（跳底部既不像真人，也更容易触发风控）。"""
+    """Loading more replies on a detail page: scroll in small human-like segments of about one screen with pauses between,
+    rather than jumping to the bottom (which is neither human-like nor easy on bot defenses)."""
     try:
         viewport_h = page.evaluate("window.innerHeight") or 800
     except Exception:
         page.wait_for_timeout(2000)
         return
-    # 只滚约 0.6-0.85 屏，拆成更多小段、段间停顿更长，整体放慢更像真人
+    # Scroll only about 0.6-0.85 of a screen, split into more small segments with longer pauses, slowing the whole thing to look more human
     total = int(viewport_h * random.uniform(0.6, 0.85))
     steps = random.randint(7, 12)
     scrolled = 0
@@ -255,16 +255,16 @@ def _human_scroll_replies(page):
         page.wait_for_timeout(random.randint(350, 800))
         if random.random() < 0.15:  # 偶尔停下来多看两眼
             page.wait_for_timeout(random.randint(700, 1600))
-    # 滚完后像人一样停下来扫一眼
+    # After scrolling, pause to skim like a person
     page.wait_for_timeout(random.randint(1200, 2800))
 
 
 def _fetch_tweet_content(page, tweet_url: str, log_prefix: str = '[Twitter] ',
                          human_scroll: bool = False) -> tuple:
     """
-    提取单条推文的主贴内容和回复内容。
-    通过 URL 中的 status ID 定位目标推文，正确处理回复链。
-    互动数据（faves/replies）由搜索页提取，此处不再重复获取。
+    Extracts one tweet's main post and its replies.
+    Locates the target tweet by the status ID in the URL, handling the reply chain correctly.
+    Engagement data (faves/replies) comes from the search page and is not fetched again here.
 
     Returns:
         Tuple of (full_text, tweet_title, published_at_str, last_reply_time)
@@ -281,7 +281,7 @@ def _fetch_tweet_content(page, tweet_url: str, log_prefix: str = '[Twitter] ',
         logging.warning(f"{log_prefix}Failed to load tweet page: {tweet_url}, error: {e}")
         return None, None, None, None
     
-    # 展开被截断的长推文（"Show more" / "显示更多"按钮）
+    # Expand truncated long tweets (the "Show more" / "显示更多" buttons)
     try:
         show_more_buttons = page.locator('[data-testid="tweet-text-show-more-link"]')
         for i in range(show_more_buttons.count()):
@@ -293,13 +293,13 @@ def _fetch_tweet_content(page, tweet_url: str, log_prefix: str = '[Twitter] ',
     except Exception:
         pass
     
-    # 从 URL 提取 status ID
+    # Extract the status ID from the URL
     import re
     status_match = re.search(r'/status/(\d+)', tweet_url)
     target_status_id = status_match.group(1) if status_match else ''
 
-    # 智能滚动加载回复：持续滚动直到无新回复或达到上限
-    # 注意：Twitter 详情页在向下滚动时，早期 DOM 节点会被卸载，因此需要在滚动循环中实时提取并累积
+    # Smart scroll-loading of replies: keep scrolling until no new reply appears or the cap is reached
+    # Note: the Twitter detail page unmounts early DOM nodes as you scroll down, so content must be extracted and accumulated live inside the scroll loop
     max_scrolls = 10
     no_new_count = 0
     seen_articles = set()
@@ -309,7 +309,7 @@ def _fetch_tweet_content(page, tweet_url: str, log_prefix: str = '[Twitter] ',
     
     for scroll_i in range(max_scrolls + 1):
         try:
-            # 提取当前视口内可见的内容
+            # Extract the content visible in the current viewport
             batch_result = page.evaluate('''(targetId) => {
                 const cells = document.querySelectorAll('div[data-testid="cellInnerDiv"]');
                 const articles = [];
@@ -365,7 +365,7 @@ def _fetch_tweet_content(page, tweet_url: str, log_prefix: str = '[Twitter] ',
                             if (link) isTarget = true;
                         }
                         
-                        // 使用 用户+时间+摘要 作为唯一ID，用于跨滚动去重
+                        // Use user+time+summary as the unique id, for dedup across scrolls
                         const articleId = user + "|" + time + "|" + text.substring(0, 50);
                         
                         articles.push({
@@ -426,7 +426,7 @@ def _fetch_tweet_content(page, tweet_url: str, log_prefix: str = '[Twitter] ',
             logging.warning(f"{log_prefix}No content extracted from {tweet_url}")
         return None, None, None, None
 
-    # 定位主贴索引
+    # Locate the index of the main post
     target_idx = -1
     for i, a in enumerate(collected_articles):
         if a.get('isTarget'):
@@ -481,7 +481,7 @@ def _fetch_tweet_content(page, tweet_url: str, log_prefix: str = '[Twitter] ',
 
 def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch_stats: 'FetchStats' = None) -> int:
     """
-    从 X.com 采集指定关键词或KOL的大V主页上的高互动帖子，处理后入库。
+    Collects high-engagement posts from X.com for given keywords or a KOL's main page, processes them, and ingests them.
     
     Returns:
         Number of posts processed
@@ -522,7 +522,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
         t['source'].get('last_fetch_at', '')
     ))
     
-    # 计算 since 日期
+    # Compute the since date
     discussion_max_age_days = discussion_cfg.get('max_age_days', 3)
     since_date = (datetime.now(timezone.utc) - timedelta(days=discussion_max_age_days)).strftime('%Y-%m-%d')
     max_age_cutoff = datetime.now(timezone.utc) - timedelta(days=discussion_max_age_days)
@@ -537,13 +537,13 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
     post_delay_max = discussion_cfg.get('post_delay_max', 10)
     max_input_chars = fetching_config.get('max_input_chars', 80000)
 
-    # Discussion 通用时间过滤参数
+    # The Discussion sources' shared time-filter parameters
     discussion_max_update_hours = discussion_cfg.get('max_update_hours', 24)
     discussion_update_cutoff = datetime.now(timezone.utc) - timedelta(hours=discussion_max_update_hours)
     discussion_min_age_hours = discussion_cfg.get('min_age_hours', 6)
     discussion_too_new_cutoff = datetime.now(timezone.utc) - timedelta(hours=discussion_min_age_hours)
     
-    # 启动浏览器（使用独立 profile 目录，避免与 RSS/Reddit/YouTube 并行管道的 Chrome 锁冲突）
+    # Start the browser (with its own profile dir, avoiding Chrome lock conflicts with the parallel RSS/Reddit/YouTube pipelines)
     try:
         pw, ctx, page = _create_browser(force_visible=False, profile_name='twitter')
     except Exception as e:
@@ -552,7 +552,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
 
     is_interactive = False
 
-    # 检查登录态
+    # Check the sign-in state
     needs_login = _check_logins_needed(ctx, False, False, needs_twitter=True)
     if needs_login:
         _close_browser(pw, ctx)
@@ -564,7 +564,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
         is_interactive = True
         _ensure_browser_logins(ctx, page, False, False, needs_twitter=True)
     
-    # 使用共享或新建统计实例
+    # Use a shared statistics instance or create one
     if fetch_stats is None:
         fetch_stats = FetchStats()
     processed = 0
@@ -619,7 +619,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                 search_replies = post_info.get('replies', 0)
                 meets_threshold = search_faves >= min_faves and search_replies >= min_replies
                 
-                # 1. URL 去重（articles 表 + fetched_urls 表含 next_fetch_at 判断）
+                # 1. URL dedup (the articles table + the fetched_urls table, with next_fetch_at in the check)
                 if user_db.article_url_exists(tweet_url):
                     reason = 'url_exists'
                     logging.debug(f"{log_prefix}Skipping existing URL: {tweet_url}")
@@ -627,7 +627,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     fetch_stats.record_skip('https://x.com', error_id, reason)
                     continue
                 
-                # 2. 搜索页互动数过滤：低于阈值直接记录延迟重扫，不访问详情页
+                # 2. Search-page engagement filter: below the threshold it records a delayed re-scan without visiting the detail page
                 if search_faves < min_faves or search_replies < min_replies:
                     gap_ratio = 1 - max(
                         search_faves / max(min_faves, 1),
@@ -644,7 +644,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     fetch_stats.record_skip('https://x.com', error_id, 'twitter_low_engagement')
                     continue
                 
-                # 2.5 列表页时间预过滤：如果在列表页读取到了时间，并且早于 max_age_cutoff (仅限 KOL，非置顶)，跳过详情页抓取
+                # 2.5 List-page time pre-filter: when a time is readable on the list page and falls before max_age_cutoff (KOL only, non-pinned), skip the detail-page fetch
                 feed_time = post_info.get('time')
                 if task_type == 'kol' and max_age_cutoff and feed_time and not post_info.get('isPinned'):
                     try:
@@ -660,7 +660,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     except Exception:
                         pass
                 
-                # 3. 满足互动数阈值的帖子，限制进入详情页的数量
+                # 3. For posts clearing the engagement threshold, cap how many enter the detail page
                 if keyword_fetched >= max_per_keyword:
                     logging.info(f"{log_prefix}Reached max_posts_per_keyword ({max_per_keyword}) for '{task_value}', next task")
                     break
@@ -675,7 +675,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     time.sleep(delay)
 
                 logging.info(f"{log_prefix}-> Fetching details for: {tweet_url} (faves: {search_faves}, replies: {search_replies})")
-                # 4. 进入详情页获取全文内容（互动数据使用搜索页结果）
+                # 4. Enter the detail page for the full text (engagement data comes from the search-page result)
                 full_text, title, published_at, last_reply_time = _fetch_tweet_content(page, tweet_url, log_prefix=log_prefix)
                 if not full_text:
                     reason = 'content_extract_failed'
@@ -688,7 +688,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                 keyword_fetched += 1
                 global_fetched += 1
                 
-                # === published_at 时间过滤：太新的帖子互动少 ===
+                # === published_at time filter: too-fresh posts have little engagement ===
                 if published_at:
                     try:
                         pub_dt = datetime.fromisoformat(published_at.replace('Z', '+00:00'))
@@ -704,7 +704,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     except Exception as e:
                         logging.debug(f"{log_prefix}Failed to parse published_at '{published_at}': {e}")
                 
-                # === 最新回复活跃度过滤（使用 config 中的 discussion_max_update_hours） ===
+                # === Latest-reply activity filter (using discussion_max_update_hours from config) ===
                 if last_reply_time:
                     try:
                         last_reply_dt = datetime.fromisoformat(last_reply_time.replace('Z', '+00:00'))
@@ -720,14 +720,14 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     except Exception as e:
                         logging.debug(f"{log_prefix}Failed to parse last_reply_time '{last_reply_time}': {e}")
                 
-                # 记录已获取 URL（通过所有过滤）
+                # Record fetched URLs (those passing every filter)
                 user_db.record_fetched_url(tweet_url, twitter_source_id)
                 
-                # 截断过长内容
+                # Truncate overlong content
                 if len(full_text) > max_input_chars:
                     full_text = full_text[:max_input_chars]
                 
-                # LSH 去重
+                # LSH dedup
                 content_hash = compute_simhash(full_text)
                 if user_db.get_similar_article(content_hash):
                     logging.debug(f"{log_prefix}LSH duplicate: {title[:50]}")
@@ -736,7 +736,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     fetch_stats.record_skip('https://x.com', error_id, reason)
                     continue
                 
-                # LLM 摘要（使用 discussion 类别）
+                # LLM summary (using the discussion category)
                 logging.info(f"{log_prefix}Summarizing: {title[:50]}...")
                 try:
                     summary_en, summary_zh, long_summary_en, long_summary_zh, \
@@ -756,7 +756,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     fetch_stats.record_skip('https://x.com', error_id, reason)
                     continue
 
-                # 阿里云内容安全二次过滤
+                # Aliyun Content Safety second-pass filter
                 from compliance_filter import check_summary
                 _safe, _labels = check_summary(title_en, title_zh, summary_en, summary_zh,
                                                long_summary_en, long_summary_zh)
@@ -774,7 +774,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     fetch_stats.record_failure('https://x.com', error_id, reason)
                     continue
                 
-                # 向量去重
+                # Vector dedup
                 similar = vector_store.find_similar_articles(
                     summary=summary_en or summary_zh, tags=tags, threshold=0.85, limit=1
                 )
@@ -795,7 +795,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     if title_zh:
                         title_zh = f"{task_value}：{title_zh}"
 
-                # 入库
+                # Ingest into the store
                 article_data = {
                     'rss_source_id': twitter_source_id,
                     'title': title,
@@ -833,7 +833,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                         logging.warning(f"KB ingest_async dispatch failed: {_e}")
                     processed += 1
                     
-                    # 记录 LLM 统计
+                    # Record the LLM statistics
                     llm_input_chars = min(len(full_text), max_input_chars)
                     llm_output_chars = len(summary_en or '') + len(summary_zh or '') + \
                                        len(long_summary_en or '') + len(long_summary_zh or '') + \
@@ -841,7 +841,7 @@ def fetch_twitter_posts(twitter_sources, user_db, ai_engine, vector_store, fetch
                     fetch_stats.record_success('https://x.com', error_id, llm_input_chars, llm_output_chars)
                     logging.info(f"{log_prefix}✓ Stored article: {title[:50]}... (importance={ai_importance})")
             
-            # 任务处理结束后输出汇总日志
+            # Print the summary log after the task finishes
             total = len(search_results)
             qualified = sum(1 for p in search_results if p.get('faves', 0) >= min_faves and p.get('replies', 0) >= min_replies)
             total_skipped = sum(keyword_skip_reasons.values())

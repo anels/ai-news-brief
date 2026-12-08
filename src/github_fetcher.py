@@ -178,8 +178,8 @@ def is_github_trending_source(source):
 
 def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchStats' = None, collector=None) -> int:
     """
-    从 GitHub Trending 抓取热门开源项目，筛选 AI 相关项目，生成摘要后入库。
-    每天执行一次；历史仓库永久保留，上榜刷新只改变热度与星数摘要。
+    Scrapes trending open-source projects from GitHub Trending, filters for AI-related ones, summarizes them, and ingests them.
+    Runs once a day; historical repos are kept forever, and a new listing only refreshes heat and the star-count summary.
     
     Returns:
         Number of projects processed
@@ -199,11 +199,11 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
     fetching_config = config.get('fetching', {})
     max_input_chars = fetching_config.get('max_input_chars', 80000)
     
-    # 初始化统计
+    # Initialize statistics
     if fetch_stats is None:
         fetch_stats = FetchStats()
     
-    # 获取或创建 GitHub Trending 虚拟 RSS 源
+    # Fetch or create the GitHub Trending virtual RSS source
     try:
         gh_source_id = user_db.get_or_create_rss_source(
             url=f'https://github.com/trending?since={since}',
@@ -224,7 +224,7 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
         logging.info("[GitHub] Already fetched GitHub Trending today, skipping")
         return 0
     
-    # === Step 1: 抓取 Trending 页面 ===
+    # === Step 1: scrape the Trending page ===
     trending_url = f'https://github.com/trending?since={since}'
     logging.info(f"[GitHub] Fetching trending page: {trending_url}")
     
@@ -253,11 +253,11 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
         fetch_stats.record_failure('https://github.com/trending', 'GitHub Trending', 'parse_failed')
         return 0
     
-    # 限制处理数量
+    # Cap how many get processed
     repos = repos[:max_repos]
     logging.info(f"[GitHub] Parsed {len(repos)} trending repos")
     
-    # === Step 2: 逐个处理 ===
+    # === Step 2: process one by one ===
     import re as _re
     _star_prefix_re = _re.compile(r'^⭐ [\d,]+ \| ')
     processed = 0
@@ -300,7 +300,7 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
             logging.info(f"[GitHub] Existing article retained: {owner}/{repo_name}")
             continue
 
-        # 获取 README
+        # Fetch the README
         readme_text = repo_info.get('readme_text', '') if collector is not None else _fetch_github_readme(owner, repo_name)
         
         if not readme_text and not description:
@@ -309,7 +309,7 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
             fetch_stats.record_skip('https://github.com/trending', 'GitHub Trending', 'no_readme')
             continue
         
-        # 组合内容：描述 + README（截断超长内容）
+        # Compose the content: description + README (truncating overlong content)
         content_parts = []
         content_parts.append(f"Project: {owner}/{repo_name}")
         content_parts.append(f"Stars: {stars:,}")
@@ -324,7 +324,7 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
         if len(full_text) > max_input_chars:
             full_text = full_text[:max_input_chars]
         
-        # LLM 摘要 + AI 相关性判断
+        # LLM summary + AI relevance judgment
         title = f"{owner}/{repo_name}: {description[:80]}" if description else f"{owner}/{repo_name}"
         
         try:
@@ -342,7 +342,7 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
             fetch_stats.record_skip('https://github.com/trending', 'GitHub Trending', 'china_blocked')
             continue
 
-        # 阿里云内容安全二次过滤
+        # Aliyun Content Safety second-pass filter
         from compliance_filter import check_summary
         _safe, _labels = check_summary(title_en, title_zh, summary_en, summary_zh,
                                        long_summary_en, long_summary_zh)
@@ -357,7 +357,7 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
             fetch_stats.record_failure('https://github.com/trending', 'GitHub Trending', 'summarize_failed')
             continue
         
-        # AI 相关性过滤. Importance is Method-based, so a genuinely relevant
+        # AI relevance filter. Importance is Method-based, so a genuinely relevant
         # early project may score below 60 and still be worth retaining.
         if ai_importance == 0:
             logging.info(f"[GitHub] Non-AI project (score={ai_importance}): {owner}/{repo_name}, skipping")
@@ -368,7 +368,7 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
         importance_score = ai_importance
         method_scores['momentum'] = max(1, 101 - rank)
         
-        # 入库
+        # Ingest into the store
         article_data = {
             'rss_source_id': gh_source_id,
             'title': title,
@@ -414,7 +414,7 @@ def fetch_github_trending(user_db, ai_engine, vector_store, fetch_stats: 'FetchS
             fetch_stats.record_success('https://github.com/trending', 'GitHub Trending', llm_input_chars, llm_output_chars)
             logging.info(f"[GitHub] ✓ Stored: {owner}/{repo_name} (rank={rank}, score={importance_score})")
         
-        # 适当延迟避免 GitHub API 限流
+        # A modest delay avoids GitHub API rate limits
         time.sleep(1)
     
     # The list is a changing popularity snapshot, not an authoritative history.
