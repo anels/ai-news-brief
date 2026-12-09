@@ -27,7 +27,7 @@ fetching:
   article_max_age_days: 1  # 普通文章最大年龄 (天)，过旧跳过
   hf_daily_top_n: 5        # HF 每周趋势论文：按 (HF 点赞 + GitHub star) 排名后只保留前 N 篇
 
-  # ===== 社媒 / 讨论类来源通用 (HN / Reddit / Twitter) =====
+  # ===== Generic social / discussion sources (HN / Reddit / Twitter) =====
   discussion:
     min_likes: 100          # 最小点赞 / upvotes
     min_replies: 50         # 最小评论 / replies

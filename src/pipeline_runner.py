@@ -65,13 +65,13 @@ def cleanup_old_articles():
     if retention_days > 0:
         vector_store = VectorStore()
 
-        # 先获取要删除的文章 ID
+        # First collect the ids of the articles to delete
         expired_ids = user_db.get_expired_article_ids(retention_days)
 
-        # 删除数据库中的过期文章
+        # Delete the expired articles from the database
         deleted_count = user_db.cleanup_old_articles(retention_days)
 
-        # 同步删除向量库中的向量
+        # Delete their vectors from the vector store in sync
         if expired_ids:
             vector_store.delete_articles(expired_ids)
             logging.info(f"Synced vector store: deleted {len(expired_ids)} vectors")
@@ -80,7 +80,7 @@ def cleanup_old_articles():
     else:
         logging.info("Article retention is permanent; skipping article, URL, and vector cleanup")
 
-    # 清理过期的热点标签统计
+    # Clean up expired hot-tag statistics
     user_db.cleanup_old_tag_stats(tag_stats_retention_days)
 
 def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector_store,
@@ -93,10 +93,10 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
                            discussion_too_new_cutoff=None,
                            log_prefix: str = '', collector=None):
     """
-    处理单条 entry：内容抓取 → 去重 → LLM 摘要 → 入库。
+    Processes one entry: content fetch -> dedup -> LLM summary -> store.
     
     Returns:
-        1 if article was successfully processed and stored, 0 otherwise.
+        1 if the article was successfully processed and stored, 0 otherwise.
     """
     import time
     import random
@@ -105,7 +105,7 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
     title = entry['title']
     url = entry['link']
     
-    # 获取当前 entry 的 RSS 源信息
+    # Fetch the current entry's RSS source info
     entry_source_id = entry.get('source_id')
     if not entry_source_id:
         for s in sources:
@@ -123,7 +123,7 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
     else:
         rss_desc = _rss_desc or _rss_name or 'Unknown Source'
 
-    # 统一日志前缀：调用方未传则用 rss_desc 自动构造
+    # One log prefix everywhere: when the caller passes none, build it from rss_desc
     if not log_prefix:
         log_prefix = f"[desc={rss_desc}] "
 
@@ -163,20 +163,20 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
                     # batch, so accept whatever it returns regardless of pub date.
                     pass
                 elif is_hn:
-                    # HackerNews: RSS 返回的就是最近更新的帖子，只需判断 pubDate 在 N 天内
+                    # HackerNews: the RSS returns recently updated posts, so checking pubDate within N days is enough
                     effective_cutoff = discussion_cutoff_date or cutoff_date
                     if pub_date < effective_cutoff:
                         logging.debug(f"{log_prefix}Skipping old HN article (published: {published_at}): {title}")
                         fetch_stats.record_skip(rss_url, rss_desc, 'old_article')
                         return 0
                 elif is_reddit:
-                    # Reddit: pubDate 在 N 天内 + updated 在 24h 内 + 至少发布 6h
+                    # Reddit: pubDate within N days + updated within 24h + posted at least 6h ago
                     effective_cutoff = discussion_cutoff_date or cutoff_date
                     if pub_date < effective_cutoff:
                         logging.debug(f"{log_prefix}Skipping old Reddit article (published: {published_at}): {title}")
                         fetch_stats.record_skip(rss_url, rss_desc, 'old_article')
                         return 0
-                    # 检查 updated_at 是否在指定时间内
+                    # Check whether updated_at falls in the given window
                     if discussion_update_cutoff:
                         updated_at = entry.get('updated_at')
                         if updated_at:
@@ -191,13 +191,13 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
                                 logging.debug(f"{log_prefix}Skipping Reddit article (updated too old: {updated_at}): {title}")
                                 fetch_stats.record_skip(rss_url, rss_desc, 'reddit_update_old')
                                 return 0
-                    # 过滤太新的帖子（评论太少）
+                    # Filter out posts that are too fresh (too few comments)
                     if discussion_too_new_cutoff and pub_date > discussion_too_new_cutoff:
                         logging.debug(f"{log_prefix}Skipping too-new Reddit article (published: {published_at}): {title}")
                         fetch_stats.record_skip(rss_url, rss_desc, 'reddit_too_new')
                         return 0
                 else:
-                    # 其他源：保持原有逻辑
+                    # Other sources: keep the original logic
                     if pub_date < cutoff_date:
                         logging.debug(f"{log_prefix}Skipping old article (published: {published_at}): {title}")
                         fetch_stats.record_skip(rss_url, rss_desc, 'old_article')
@@ -285,7 +285,7 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
             if current_count > 0:
                 delay = random.uniform(reddit_delay_min, reddit_delay_max)
                 logging.info(f"{log_prefix}Waiting {delay:.1f}s before next Reddit request...")
-                # 释放锁后再 sleep，避免阻塞其他线程
+                # Sleep after releasing the lock, so other threads are not blocked
             else:
                 delay = 0
             reddit_fetched_counter[0] += 1
@@ -299,7 +299,7 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
             logging.warning(f"{log_prefix}Failed to extract Reddit content. Skipping. URL: {url}")
             fetch_stats.record_failure(rss_url, rss_desc, 'reddit_extract_failed')
             return 0
-        # 来自搜索页直抓的 entry 已在搜索页过过阈值，跳过详情页二次比较
+        # Entries fetched straight from the search page already passed the threshold there, skipping the detail-page second comparison
         if entry.get('_pre_filtered'):
             pass
         elif reddit_upvotes < min_upvotes or reddit_comments < min_comments:
@@ -362,7 +362,7 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
                     return 0
                 twitter_fetched_counter[0] += 1
 
-        # 优先用浏览器获取完整的主贴+回复内容
+        # Prefer the browser to fetch the full post + replies
         if browser_page is not None:
             try:
                 tweet_text, tweet_title, tweet_pub, tweet_last_reply = _fetch_tweet_content(browser_page, url, log_prefix=log_prefix)
@@ -377,7 +377,7 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
         else:
             full_text = None
 
-        # Fallback: 从 RSS summary 提取纯文本
+        # Fallback: extract plain text from the RSS summary
         if not full_text:
             from bs4 import BeautifulSoup
             raw_html = entry.get('summary', '')
@@ -451,13 +451,13 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
         fetch_stats.record_skip(rss_url, rss_desc, 'china_blocked')
         return 0
 
-    # 领域相关性硬过滤：AI 或生物技术必须是核心主题，否则直接丢弃。
+    # Domain-relevance hard filter: AI or biotech must be the core topic, otherwise drop outright.
     if ai_importance_score == 0:
         logging.info(f"{log_prefix}Outside registered Polyemergence fields (score=0). Skipping. URL: {url}")
         fetch_stats.record_skip(rss_url, rss_desc, 'not_editorially_relevant')
         return 0
 
-    # 阿里云内容安全二次过滤（与邮件审核同源规则，防止 SMTP 整封拒收）
+    # Aliyun Content Safety second-pass filter (same rules as the mail review, so SMTP never rejects the whole email)
     from compliance_filter import check_summary
     _safe, _labels = check_summary(title_en, title_zh, summary_en, summary_zh,
                                    long_summary_en, long_summary_zh)
@@ -466,8 +466,8 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
         fetch_stats.record_skip(rss_url, rss_desc, 'aliyun_green_blocked')
         return 0
 
-    # 摘要完整性门槛（已通过重试补全仍缺失则丢弃，计入报告的 incomplete_summary）：
-    # 双语短摘要必须都有；长摘要仅在原文够长（≥1000 字，与提示词阈值一致）时才要求。
+    # Summary-completeness bar (items still missing after the retry-completion pass are dropped, counted as incomplete_summary in the report):
+    # both bilingual short summaries are required; the long summary is required only when the source is long enough (>=1000 chars, matching the prompt threshold).
     long_required = len(full_text) >= 1000
     missing = []
     if not (summary_en or '').strip():
@@ -484,7 +484,7 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
         fetch_stats.record_failure(rss_url, rss_desc, 'incomplete_summary')
         return 0
 
-    # 计算 LLM 输入输出字数
+    # Compute the LLM input/output character counts
     llm_input_chars = min(len(full_text), 8000)
     llm_output_chars = len(summary_en) + len(summary_zh) + len(long_summary_en) + len(long_summary_zh) + len(title_en) + len(title_zh)
     
@@ -585,7 +585,7 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
 
     article_id = user_db.add_article(article_data)
 
-    # 写入向量库
+    # Write into the vector store
     if article_id:
         source_name = next((s['name'] for s in sources if s['id'] == source_id), '')
         vector_store.add_article(
@@ -596,7 +596,7 @@ def _process_single_entry(entry, sources, source_map, user_db, ai_engine, vector
             category=source_category or 'news'
         )
 
-    # 记录成功统计
+    # Record the success statistics
     fetch_stats.record_success(rss_url, rss_desc, llm_input_chars, llm_output_chars)
     return 1
 
@@ -609,8 +609,8 @@ def _fetch_and_process_source(source: dict, rss_fetcher, sources, source_map,
                                discussion_cutoff_date=None, discussion_update_cutoff=None,
                                discussion_too_new_cutoff=None):
     """
-    针对单个 RSS 源：临到处理时才拉取列表（list fetch），然后串行处理其 entries。
-    Reddit 关键词搜索源不走 RSS（search.rss 没有 score/comments），改为搜索页直抓。
+    For a single RSS source: pull the list only when its turn comes (list fetch), then process its entries serially.
+    Reddit keyword search sources do not go through RSS (search.rss has no score/comments), scraping the search page directly instead.
     """
     sid = source['id']
     desc = source.get('description') or source.get('name', '')
@@ -623,7 +623,7 @@ def _fetch_and_process_source(source: dict, rss_fetcher, sources, source_map,
         stats_desc = _raw_desc or name or 'Unknown Source'
     log_prefix = f"[desc={desc}] "
 
-    # 1) 拉取该源的 entries
+    # 1) Pull the source's entries
     if getattr(rss_fetcher, 'backend', None) == 'agent_reach' and (
             _is_reddit_keyword_source(source) or _is_reddit_subreddit_source(source)):
         fetch_stats.record_skip(url, stats_desc, 'reach_social_not_configured')
@@ -694,7 +694,7 @@ def _fetch_and_process_source(source: dict, rss_fetcher, sources, source_map,
                 entry for entry in entries
                 if _passes_broad_source_ai_filter(name, entry.get('title', ''))
             ]
-        # 兼容用户手动配置 reddit.com/search.rss 的旧场景
+        # Compatible with the old case of a user configuring reddit.com/search.rss by hand
         if 'reddit.com/search.rss' in url:
             max_posts = fetching_config.get('reddit', {}).get('max_posts_per_keyword', 10)
             entries = entries[:max_posts]
@@ -707,7 +707,7 @@ def _fetch_and_process_source(source: dict, rss_fetcher, sources, source_map,
             entries = entries[:max_entries_per_source]
         logging.info(f"{log_prefix}Fetched {len(entries)} entries from RSS")
 
-    # 2) 串行处理 entries
+    # 2) Process the entries serially
     count = 0
     for entry in entries:
         try:
@@ -745,9 +745,9 @@ def _process_browser_group(group_name, group_sources, rss_fetcher, sources, sour
                             discussion_cutoff_date=None, discussion_update_cutoff=None,
                             discussion_too_new_cutoff=None):
     """
-    在独立线程中处理某一个平台组（reddit / youtube / other）的所有浏览器源。
-    - 启动独立的 Playwright 实例和独立的 user_data_dir，避免跨线程共用 greenlet / Chrome 锁。
-    - 组内严格串行：每条源 = "拉列表 + 串行处理 entries"，配合 reddit/youtube delay 节流。
+    Processes one platform group (reddit / youtube / other)'s browser sources in its own thread.
+    - Starts an independent Playwright instance and user_data_dir, avoiding shared greenlet / Chrome locks across threads.
+    - Strictly serial within a group: each source = "fetch the list + process entries serially", throttled by the reddit/youtube delay.
     """
     if not group_sources:
         return 0
@@ -840,13 +840,13 @@ def fetch_articles_for_sources(sources: list, user_db: UserDatabase, ai_engine: 
                                _split_first_party: bool = True) -> int:
     """
     Fetch and process articles for the given RSS sources.
-    分组方式（按源 URL，不再上来全拉一遍 RSS 列表）：
-      - reddit.com → reddit 浏览器组
-      - youtube.com / youtu.be → youtube 浏览器组
-      - URL 命中 fetching.playwright_domains → other 浏览器组
-      - 其它 → 非浏览器线程池
-    每个浏览器组独立线程 + 独立 profile，组内每条源临到处理时才 parse_feed (或对 reddit
-    keyword 走搜索页直抓)，然后串行处理 entries，避免 list 阶段 burst。
+    Grouping is by source URL, no longer pulling the whole RSS list up front:
+      - reddit.com → the reddit browser group
+      - youtube.com / youtu.be → the youtube browser group
+      - URLs matching fetching.playwright_domains → the other browser group
+      - everything else → the non-browser thread pool
+    Each browser group gets its own thread + profile, parsing its feed only when a source's turn comes (or scraping the
+    search page directly for a reddit keyword source), then processing entries serially, which avoids a list-phase burst.
     """
     if not sources:
         return 0
@@ -899,7 +899,7 @@ def fetch_articles_for_sources(sources: list, user_db: UserDatabase, ai_engine: 
 
     playwright_domains = [d.lower() for d in fetching_config.get('playwright_domains', [])]
 
-    # ===== 按源 URL 分组 =====
+    # ===== Group by source URL =====
     reddit_sources = []
     youtube_sources = []
     other_browser_sources = []
@@ -941,7 +941,7 @@ def fetch_articles_for_sources(sources: list, user_db: UserDatabase, ai_engine: 
 
     processed_count = 0
 
-    # ===== 非浏览器源：线程池并行（每个 worker 自己 parse_feed 后串行处理 entries）=====
+    # ===== Non-browser sources: thread pool in parallel (each worker parses its own feed, then processes entries serially) =====
     if non_browser_sources:
         concurrency = fetching_config.get('concurrency', 5)
         max_workers = max(1, min(concurrency, len(non_browser_sources)))
@@ -965,7 +965,7 @@ def fetch_articles_for_sources(sources: list, user_db: UserDatabase, ai_engine: 
                 except Exception as exc:
                     logging.error(f"Source '{s.get('name')}' processing failed: {exc}", exc_info=True)
 
-    # ===== 浏览器组：3 组并行，组内串行（含 list fetch + 内容 fetch）=====
+    # ===== Browser groups: 3 groups in parallel, serial within a group (list fetch + content fetch included) =====
     groups = []
     if reddit_sources:
         groups.append(('reddit', reddit_sources))
@@ -1016,7 +1016,7 @@ def run_pipeline():
     ai_engine = AIEngine(llm_config)
     vector_store = VectorStore()
     
-    # 共享统计实例，所有采集管道共用一个报告
+    # One shared statistics instance, so every collection pipeline reports into a single report
     fetch_stats = FetchStats()
     
     # 2. Get all RSS sources (no longer filtered by user association)
@@ -1036,7 +1036,7 @@ def run_pipeline():
         url = s.get('url', '')
         desc_original = s.get('description', '').strip()
         desc = desc_original.lower()
-        # Reddit 关键词搜索源：保留原始 URL，由 RSS pipeline 内部识别后走搜索页直抓
+        # Reddit keyword search sources: the original URL is kept, recognized inside the RSS pipeline, which then scrapes the search page directly
         if 'reddit.com' in url and desc.startswith('keyword '):
             rss_sources.append(s)
             continue
@@ -1094,7 +1094,7 @@ def run_pipeline():
             except Exception as e:
                 logging.error(f"{name} pipeline failed: {e}", exc_info=True)
 
-    # 7. 统一输出所有采集管道的统计报告
+    # 7. Print one statistics report across every collection pipeline
     fetch_stats.log_report()
     collector.close()
     

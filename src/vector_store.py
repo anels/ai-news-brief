@@ -322,7 +322,7 @@ class VectorStore:
     def search_by_interest_per_category(self, interest_desc: str,
                                          categories: List[str],
                                          per_category_limit: int = 10) -> Dict[str, List[tuple]]:
-        """按 category 分别搜索与用户兴趣最匹配的文章。"""
+        """Searches per category for the articles best matching the user's interests."""
         results = {}
         if not interest_desc or not categories:
             return results

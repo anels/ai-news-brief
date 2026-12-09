@@ -10,15 +10,15 @@ from config_loader import ConfigLoader
 
 class Scheduler:
     """
-    定时任务调度器。
+    The scheduled-task scheduler.
 
-    interval 模式：两轮任务之间的间隔在 [0.5N, 2N] 之间随机；
-    每天会在配置的时间范围内随机选一个睡眠窗口，
-    若某次预定执行时间落入该窗口，则跳过本次，等待下一次。
+    interval mode: the gap between rounds is randomized in [0.5N, 2N];
+    each day one sleep window is picked at random inside the configured time range,
+    and a scheduled run falling in that window is skipped, waiting for the next one.
 
-    time_str 模式：保持原有的每日定点执行行为。
+    time_str mode: keeps the original fixed-daily-time behavior.
 
-    睡眠窗口参数通过 config.yaml 的 schedule.sleep_window 配置。
+    The sleep-window parameters come from config.yaml's schedule.sleep_window.
     """
 
     def __init__(self, time_str=None, interval_hours=None, job_func=None):
@@ -27,7 +27,7 @@ class Scheduler:
         self.job_func = job_func
         self.running = False
 
-        # 从配置文件读取睡眠窗口参数，提供默认值兜底
+        # Read the sleep-window parameters from config, with defaults as the fallback
         sleep_cfg = ConfigLoader.get_instance().get('schedule', {}).get('sleep_window', {})
         self._sleep_start_hour = sleep_cfg.get('start_hour', 12)
         self._sleep_end_hour = sleep_cfg.get('end_hour', 20)
@@ -38,9 +38,9 @@ class Scheduler:
         self._sleep_start = None         # datetime
         self._sleep_end = None           # datetime
 
-    # -------- 睡眠窗口 --------
+    # -------- Sleep window --------
     def _ensure_sleep_window(self, now: datetime):
-        """确保 self._sleep_start/_sleep_end 对应 now 所在的本地日期。"""
+        """Ensures self._sleep_start/_sleep_end match the local date now falls on."""
         today = now.date()
         if self._sleep_window_date == today:
             return
@@ -67,7 +67,7 @@ class Scheduler:
         self._ensure_sleep_window(dt)
         return self._sleep_start <= dt < self._sleep_end
 
-    # -------- 主循环 --------
+    # -------- Main loop --------
     def start(self):
         if self.interval_hours:
             logging.info(
@@ -90,7 +90,7 @@ class Scheduler:
     def _run_interval_loop(self):
         self.running = True
 
-        # 启动时确定今天的睡眠窗口；首轮立即执行（若不在睡眠中）
+        # Pick today's sleep window at startup; the first round runs immediately (when not sleeping)
         now = datetime.now()
         self._ensure_sleep_window(now)
         if self._in_sleep_window(now):

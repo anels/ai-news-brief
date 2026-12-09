@@ -1,15 +1,15 @@
 """
-阿里云内容安全 (Green) TextModerationPlus 文本合规过滤。
+Aliyun Content Safety (Green) TextModerationPlus text compliance filtering.
 
-用于推送邮件前过滤可能触发阿里云邮件审核拦截的违规内容，避免整封邮件发送失败。
+Filters content that might trip Aliyun's mail-review interception before the push email is sent, so the whole email never fails to send.
 
-环境变量：
-    INBRIEF_ALIYUN_AK              主账号或子账号 AccessKey ID
-    INBRIEF_ALIYUN_SK              对应 AccessKey Secret
-    INBRIEF_GREEN_ENDPOINT         可选，默认 green-cip.cn-shanghai.aliyuncs.com
-    INBRIEF_GREEN_SERVICE          可选，默认 comment_detection (TextModeration 普通版通用场景)
+Environment variables:
+    INBRIEF_ALIYUN_AK              AccessKey ID of the main or sub account
+    INBRIEF_ALIYUN_SK              The matching AccessKey Secret
+    INBRIEF_GREEN_ENDPOINT         optional, default green-cip.cn-shanghai.aliyuncs.com
+    INBRIEF_GREEN_SERVICE          optional, default comment_detection (the standard TextModeration general scenario)
 
-未配置或 SDK 缺失时，函数返回 safe=True 并打 warning，不阻断业务。
+With no configuration or the SDK missing, the function returns safe=True with a warning and never blocks the business.
 """
 import json
 import logging
@@ -48,12 +48,12 @@ def _get_client():
 
 def check_text(text: str) -> Tuple[bool, Optional[str]]:
     """
-    检查单段文本是否合规。
+    Checks whether one piece of text is compliant.
 
     Returns:
         (safe, labels)
-        safe=True 表示通过；safe=False 表示命中违规，labels 为命中标签字符串。
-        SDK 未配置 / 调用异常时返回 (True, None) 以避免阻断业务，但会打 warning。
+        safe=True means it passed; safe=False means a violation was hit, with labels the hit-label string.
+        With the SDK unconfigured / on a call error it returns (True, None) to avoid blocking the business, but logs a warning.
     """
     if not text or not text.strip():
         return True, None
@@ -64,12 +64,12 @@ def check_text(text: str) -> Tuple[bool, Optional[str]]:
 
     try:
         from alibabacloud_green20220302 import models as green_models
-        # 改用普通版 TextModeration (text_standard 单计费 0.00075/次)，
-        # 不再用 Plus（Plus 会额外触发 text_llm_basic 0.00125/次，单次合计 0.002）。
-        # comment_detection 是普通版 TextModeration 的通用文本场景，覆盖政治/广告/低俗/辱骂/涉恐等
-        # (nlp_detection 只在 Plus 版才可用，普通版会报 service is invalid)
+        # Switched to the standard TextModeration (text_standard bills 0.00075/call on its own),
+        # no longer Plus (Plus additionally triggers text_llm_basic at 0.00125/call, 0.002 per call combined).
+        # comment_detection is the standard TextModeration's general-purpose text scenario, covering politics/ads/profanity/abuse/terror and more
+        # (nlp_detection exists only in Plus; the standard version errors with service is invalid)
         service = os.environ.get('INBRIEF_GREEN_SERVICE', 'comment_detection')
-        # comment_detection 文档限 600 字符，emoji / 4 字节 unicode 可能按 2 计长，保守用 500 切片
+        # The comment_detection docs cap text at 600 chars; emoji / 4-byte unicode may count as 2, so conservatively slice at 500
         max_len = 500
         chunks = [text[i:i + max_len] for i in range(0, len(text), max_len)] or [text]
         for idx, snippet in enumerate(chunks):
@@ -86,7 +86,7 @@ def check_text(text: str) -> Tuple[bool, Optional[str]]:
                 )
                 continue
             data = body.data
-            # body.data 在不同 SDK 版本可能是 dict 也可能是对象，统一抽字段
+            # body.data may be a dict or an object depending on SDK version; field extraction is unified
             def _pick(obj, key):
                 if obj is None:
                     return None
@@ -97,13 +97,13 @@ def check_text(text: str) -> Tuple[bool, Optional[str]]:
             labels_str = (_pick(data, 'labels') or '').strip()
             risk_level = (_pick(data, 'riskLevel') or '').strip()
             reason = (_pick(data, 'reason') or '').strip()
-            # 阿里云返回的 riskLevel 实测可能是英文 (high/medium/low/none)
-            # 也可能是中文 (高风险/中风险/低风险/无风险)，全部覆盖。
-            # 只拦高风险：中/低风险也都带 label 且常误杀正常内容，故只看 riskLevel，不再用 labels 判定。
+            # Aliyun's returned riskLevel is in practice sometimes English (high/medium/low/none)
+            # and sometimes Chinese (高风险/中风险/低风险/无风险); both are covered.
+            # Only high risk is blocked: medium/low also carry labels and routinely false-positive normal content, so only riskLevel is read and labels are no longer judged.
             rl_lower = risk_level.lower()
             high_risk_values = {'high', '高风险'}
             hit = rl_lower in high_risk_values or risk_level in high_risk_values
-            # debug 用：把每次调用的关键字段记下来，便于核对后台
+            # For debugging: record each call's key fields, for cross-checking against the console
             logging.info(
                 f"Compliance filter raw: chunk {idx+1}/{len(chunks)} "
                 f"labels={labels_str!r} riskLevel={risk_level!r} reason={reason!r} hit={hit}"
@@ -121,9 +121,9 @@ def check_summary(title_en: str = '', title_zh: str = '',
                   summary_en: str = '', summary_zh: str = '',
                   long_summary_en: str = '', long_summary_zh: str = '') -> Tuple[bool, Optional[str]]:
     """
-    检查 LLM 生成的标题 + 短摘要 + 长摘要是否合规。命中违规即判定整篇不安全。
-    用于文章入库前的过滤。原文不审（不对外展示）。
-    只审中文版本——阿里云审核对中文识别更准，且中英文内容同源，审一种即可。
+    Checks whether the LLM's title + short summary + long summary are compliant. Any hit marks the whole piece unsafe.
+    Used to filter articles before they enter the store. The source text is not reviewed (it is not shown publicly).
+    Only the Chinese version is reviewed -- Aliyun's review reads Chinese more accurately, and the Chinese and English content share a source, so reviewing one is enough.
     """
     combined = '\n'.join(f for f in [title_zh, summary_zh, long_summary_zh] if f)
     safe, labels = check_text(combined)

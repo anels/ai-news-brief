@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 """
-管理员RSS源管理脚本
+Admin script for managing RSS sources.
 
-用法:
-    添加单个源: python admin_rss.py add <url> <name> [description]
-    列出所有源: python admin_rss.py list
-    删除源:     python admin_rss.py delete <id>
+Usage:
+    Add a single source: python admin_rss.py add <url> <cname> [description]
+    List all sources:    python admin_rss.py list
+    Delete a source:     python admin_rss.py delete <id>
 """
 
 import sys
@@ -14,7 +14,7 @@ from src.user_db import UserDatabase
 
 
 def add_source(url: str, name: str, description: str = None, category: str = None, importance_score: int = 0):
-    """添加RSS源"""
+    """Adds an RSS source."""
     db = UserDatabase()
     source_id = db.add_rss_source(url, name, description, category=category, importance_score=importance_score)
     if source_id:
@@ -28,7 +28,7 @@ def add_source(url: str, name: str, description: str = None, category: str = Non
 
 
 def list_sources():
-    """列出所有RSS源"""
+    """Lists all RSS sources."""
     db = UserDatabase()
     sources = db.get_all_rss_sources()
     
@@ -52,7 +52,7 @@ def list_sources():
 
 
 def delete_source(source_id: int):
-    """删除RSS源"""
+    """Deletes an RSS source."""
     db = UserDatabase()
     source = db.get_rss_source_by_id(source_id)
     
@@ -60,7 +60,7 @@ def delete_source(source_id: int):
         print(f"✗ 未找到 ID={source_id} 的RSS源")
         return
     
-    # 确认删除
+    # Delete confirmation
     print(f"即将删除: {source['name']} ({source['url']})")
     confirm = input("确认删除? (y/N): ").strip().lower()
     
@@ -80,7 +80,7 @@ def main():
     
     subparsers = parser.add_subparsers(dest='command', help='可用命令')
     
-    # add 命令
+    # The add command
     add_parser = subparsers.add_parser('add', help='添加RSS源')
     add_parser.add_argument('url', help='RSS源URL')
     add_parser.add_argument('name', help='RSS源名称')
@@ -88,10 +88,10 @@ def main():
     add_parser.add_argument('--category', '-c', type=str, default=None, help='RSS源类别（可选）')
     add_parser.add_argument('--importance-score', '-i', type=int, default=0, help='重要性分数（可选，默认0）')
     
-    # list 命令
+    # The list command
     subparsers.add_parser('list', help='列出所有RSS源')
     
-    # delete 命令
+    # The delete command
     del_parser = subparsers.add_parser('delete', help='删除RSS源')
     del_parser.add_argument('id', type=int, help='要删除的RSS源ID')
     

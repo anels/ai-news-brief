@@ -8,8 +8,8 @@ from datetime import datetime, timedelta
 
 class DailyFileHandler(logging.FileHandler):
     """
-    每天直接写入带日期的日志文件 (e.g. server_2026-02-19.log)，
-    无需 rename，彻底避免 Windows 多进程文件锁冲突。
+    Writes straight to a date-stamped log file every day (e.g. server_2026-02-19.log),
+    no rename needed, which removes the Windows multi-process file-lock conflict entirely.
     """
 
     def __init__(self, log_dir, log_name, retention_days=90, encoding='utf-8'):
@@ -30,7 +30,7 @@ class DailyFileHandler(logging.FileHandler):
     def emit(self, record):
         today = self._today()
         if today != self._current_date:
-            # 日期变了，切换到新文件
+            # The date changed, switch to a new file
             self._current_date = today
             self.close()
             self.baseFilename = os.path.abspath(self._make_path(today))
@@ -39,13 +39,13 @@ class DailyFileHandler(logging.FileHandler):
         super().emit(record)
 
     def _cleanup_old_logs(self):
-        """删除超过 retention_days 的旧日志文件。"""
+        """Deletes log files older than retention_days."""
         try:
             cutoff = datetime.now() - timedelta(days=self.retention_days)
             pattern = os.path.join(self.log_dir, f"{self.log_name}_*.log")
             for path in glob.glob(pattern):
                 basename = os.path.basename(path)
-                # 提取日期部分: log_name_YYYY-MM-DD.log
+                # Extract the date part: log_name_YYYY-MM-DD.log
                 date_part = basename[len(self.log_name) + 1:-4]
                 try:
                     file_date = datetime.strptime(date_part, "%Y-%m-%d")

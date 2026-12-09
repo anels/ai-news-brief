@@ -17,15 +17,16 @@ def run_all_jobs():
 
 
 def run_all_jobs_in_subprocess():
-    """在子进程中跑一次 run_all_jobs，跑完进程退出，整块 2G+ 内存随之释放。
-    父进程（Scheduler）继续驻留循环，内存占用始终保持很小。
+    """Runs run_all_jobs once in a child process, which exits when done, releasing its whole 2G+ of memory.
+    The parent process (Scheduler) stays resident in its loop, keeping its memory footprint small.
 
-    关键防护：
-    - 子进程的 stdin/stdout/stderr 全部脱钩到 DEVNULL，避免与父进程共用控制台
-      时互相干扰（Windows QuickEdit、控制台句柄异常等都不会再影响父进程）。
-    - Windows 上加 CREATE_NEW_PROCESS_GROUP，让子进程拥有独立的进程组，
-      父控制台收到的 Ctrl+C / CTRL_CLOSE_EVENT 不会直接传染给子进程。
-    - 子进程日志已经走 FileHandler 写到 logs/scheduler_*.log，丢掉 stdout 不影响排查。
+    Key protections:
+    - The child's stdin/stdout/stderr are all detached to DEVNULL, so sharing the console with the
+      parent cannot interfere either way (Windows QuickEdit, console-handle oddities, etc., no longer touch the parent).
+    - On Windows, CREATE_NEW_PROCESS_GROUP gives the child its own process group, so Ctrl+C /
+      CTRL_CLOSE_EVENT reaching the parent console does not propagate straight into the child.
+    - The child's logs already go through FileHandler to logs/scheduler_*.log, so dropping stdout
+      costs nothing in troubleshooting.
     """
     import subprocess
     import sys
@@ -42,7 +43,7 @@ def run_all_jobs_in_subprocess():
     }
     if sys.platform == "win32":
         popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        # 强制子进程 Python 用 UTF-8 且 stdout 行缓冲，确保日志能实时透传到父控制台。
+        # Forces child Python processes to UTF-8 with line-buffered stdout, so logs stream through to the parent console in real time.
         child_env = os.environ.copy()
         child_env.setdefault("PYTHONIOENCODING", "utf-8")
         child_env["PYTHONUNBUFFERED"] = "1"
@@ -71,18 +72,18 @@ def run_all_jobs_in_subprocess():
 
 if __name__ == "__main__":
     # ─────────────────────────────────────────────────────────────
-    # 使用方式：直接命令行运行 `python main.py` 即可。
-    # 父进程会常驻并按 config.yaml 的 schedule.interval_hours 循环触发任务。
-    # 关闭就 Ctrl+C。
+    # How to use: run `python main.py` directly from the command line.
+    # The parent process stays resident and triggers the job on schedule.interval_hours from config.yaml.
+    # To stop, Ctrl+C.
     #
-    # `--child-job` 是父进程内部 spawn 子进程时用的开关，手动不要加。
+    # `--child-job` is the switch the parent uses when spawning a child; never pass it by hand.
     # ─────────────────────────────────────────────────────────────
     if len(sys.argv) > 1 and sys.argv[1] == "--child-job":
-        # 子进程分支：单次执行后强制退出，防止 Playwright / 线程池等后台残留导致进程假死。
+        # Child-process branch: force-exit after one run so Playwright / thread pools and other leftovers cannot leave a zombie process.
         run_all_jobs()
         os._exit(0)
     else:
-        # 父进程分支：常驻循环调度器，每轮 spawn 子进程跑一次任务。
+        # Parent-process branch: a resident loop scheduler, spawning one child per round to run the job.
         from scheduler import Scheduler
         config = ConfigLoader.get_instance().get('schedule')
         run_interval = config.get('interval_hours')
@@ -92,9 +93,9 @@ if __name__ == "__main__":
             f"(randomized). Ctrl+C to stop."
         )
         scheduler = Scheduler(interval_hours=run_interval, job_func=run_all_jobs_in_subprocess)
-        # 顶层兜底：除了用户 Ctrl+C / SystemExit，其它所有异常都记录下来并保持进程存活前的诊断。
-        # 这样即使父进程被某个偶发 OSError / 控制台异常击中，日志里也能看到原因，
-        # 而不是悄无声息地消失。
+        # Top-level catch-all: apart from Ctrl+C / SystemExit, every exception is recorded so the diagnosis survives the process staying alive.
+        # That way, even if the parent is hit by an occasional OSError / console exception, the log shows the reason
+        # instead of it vanishing without a sound.
         try:
             scheduler.start()
         except KeyboardInterrupt:
